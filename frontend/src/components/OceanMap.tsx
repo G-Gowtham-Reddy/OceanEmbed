@@ -210,24 +210,14 @@ export const OceanMap: React.FC<OceanMapProps> = ({
     });
 
     try {
-      // Find nearest region to infer realistic baseline satellite values
-      const nearestRegion = regions.reduce((prev, curr) => {
-        const dPrev = Math.hypot(prev.lat - lat, prev.lon - lon);
-        const dCurr = Math.hypot(curr.lat - lat, curr.lon - lon);
-        return dCurr < dPrev ? curr : prev;
-      }, regions[0] || { baseSst: 29.0 });
-
       // Call backend live inference POST /api/predict
+      // Omit sat_sst/sla/currents so backend resolves NOAA Live Satellite or Seasonal Climatology for date & location
       const res = await fetch(`${API_BASE_URL}/api/predict`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           latitude: Number(lat.toFixed(3)),
           longitude: Number(lon.toFixed(3)),
-          sat_sst: Number((nearestRegion?.baseSst || 29.0).toFixed(2)),
-          sat_sla: Number((Math.sin(lat * 0.2) * 0.08).toFixed(3)),
-          sat_current_u: Number((Math.cos(lon * 0.1) * 0.15).toFixed(3)),
-          sat_current_v: Number((Math.sin(lat * 0.1) * 0.12).toFixed(3)),
           date: date,
           max_depth: targetDepth,
         }),
@@ -256,6 +246,7 @@ export const OceanMap: React.FC<OceanMapProps> = ({
           lon: Number(lon.toFixed(3)),
           date: date,
           maxDepth: targetDepth,
+          dataSource: predictionData.dataSource,
           kpis: {
             surfaceTemp: predictionData.kpis.surfaceTemp,
             mld: predictionData.kpis.mld,
@@ -290,7 +281,8 @@ export const OceanMap: React.FC<OceanMapProps> = ({
             .filter((p: any) => p.depth <= targetDepth)
             .map((p: any) => ({
               depth: p.depth,
-              temperature: p.observed_temp !== null ? p.observed_temp : p.predicted_temp,
+              temperature: p.predicted_temp !== null ? p.predicted_temp : p.observed_temp,
+              observedTemperature: p.observed_temp,
               label: `${p.depth}m`,
             }));
           const deepTemp =
@@ -306,6 +298,7 @@ export const OceanMap: React.FC<OceanMapProps> = ({
             lon: flt.longitude,
             date: flt.date,
             maxDepth: targetDepth,
+            dataSource: 'Argo In-Situ',
             kpis: {
               surfaceTemp: flt.surface_temp || flt.sat_sst,
               mld: 40.0,
@@ -674,8 +667,10 @@ export const OceanMap: React.FC<OceanMapProps> = ({
                       </div>
 
                       <div className="text-[10px] text-emerald-400 flex items-center gap-1">
-                        <CheckCircle2 className="h-3 w-3" />
-                        <span>Physics-grounded 20-level prediction synchronized with chart</span>
+                        <CheckCircle2 className="h-3 w-3 shrink-0" />
+                        <span>
+                          {clickedLocation.prediction.dataSource || 'Phase 6 Model'} • Synced with chart
+                        </span>
                       </div>
                     </div>
                   ) : null}

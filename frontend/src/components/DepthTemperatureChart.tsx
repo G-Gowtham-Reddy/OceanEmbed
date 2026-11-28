@@ -4,6 +4,7 @@ import { ArrowDownUp } from 'lucide-react';
 interface DepthPoint {
   depth: number;
   temperature: number;
+  observedTemperature?: number | null;
   label: string;
 }
 
@@ -67,6 +68,30 @@ export const DepthTemperatureChart: React.FC<DepthTemperatureChartProps> = ({
   // Gradient area path
   const areaD = `${pathD} L ${padLeft} ${depthToY(profile[profile.length - 1].depth).toFixed(1)} L ${padLeft} ${padTop} Z`;
 
+  // Optional Observed Argo ground-truth overlay & per-profile RMSE
+  const observedPts = profile.filter(
+    (pt) => pt.observedTemperature !== undefined && pt.observedTemperature !== null
+  );
+  const obsPathD =
+    observedPts.length > 1
+      ? observedPts
+          .map((pt, idx) => {
+            const x = tempToX(pt.observedTemperature as number);
+            const y = depthToY(pt.depth);
+            return `${idx === 0 ? 'M' : 'L'} ${x.toFixed(1)} ${y.toFixed(1)}`;
+          })
+          .join(' ')
+      : null;
+  const profileRmse =
+    observedPts.length > 0
+      ? Math.sqrt(
+          observedPts.reduce(
+            (acc, pt) => acc + Math.pow(pt.temperature - (pt.observedTemperature as number), 2),
+            0
+          ) / observedPts.length
+        )
+      : null;
+
   // Representative depth ticks (supporting depths up to 1500m)
   const allTicks = [0, 100, 250, 500, 750, 1000, 1250, 1500];
   const ticks = allTicks.filter((d) => d <= maxDepth);
@@ -84,6 +109,11 @@ export const DepthTemperatureChart: React.FC<DepthTemperatureChartProps> = ({
           <span className="text-[10px] bg-cyan-950/60 border border-cyan-800/50 text-cyan-300 px-2 py-0.5 rounded font-mono">
             T(z) Continuous Curve
           </span>
+          {profileRmse !== null && (
+            <span className="text-[10px] bg-emerald-950/60 border border-emerald-700/50 text-emerald-300 px-2 py-0.5 rounded font-mono">
+              Argo Observed vs Predicted • RMSE {profileRmse.toFixed(2)}°C
+            </span>
+          )}
         </div>
         <span className="text-xs font-mono text-zinc-400">
           0 – {maxDepth} Metres • {regionName}
@@ -183,7 +213,7 @@ export const DepthTemperatureChart: React.FC<DepthTemperatureChartProps> = ({
           {/* Area Fill */}
           <path d={areaD} fill="url(#tempAreaGrad)" />
 
-          {/* Main Temperature Curve */}
+          {/* Main Temperature Curve (Predicted) */}
           <path
             d={pathD}
             fill="none"
@@ -192,6 +222,30 @@ export const DepthTemperatureChart: React.FC<DepthTemperatureChartProps> = ({
             strokeLinecap="round"
             strokeLinejoin="round"
           />
+
+          {/* Observed In-Situ Argo Ground-Truth Overlay */}
+          {obsPathD && (
+            <path
+              d={obsPathD}
+              fill="none"
+              stroke="#34d399"
+              strokeWidth="2.0"
+              strokeDasharray="4 3"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+          )}
+          {observedPts.map((pt) => (
+            <circle
+              key={`obs-${pt.depth}`}
+              cx={tempToX(pt.observedTemperature as number)}
+              cy={depthToY(pt.depth)}
+              r={3}
+              fill="#10b981"
+              stroke="#09090b"
+              strokeWidth="1"
+            />
+          ))}
 
           {/* Interactive Profile Data Points */}
           {profile.map((pt) => {

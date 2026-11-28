@@ -15,6 +15,7 @@ import math
 import numpy as np
 import pandas as pd
 import joblib
+from satellite_service import resolve_surface_predictors
 
 # Initialize FastAPI application
 app = FastAPI(
@@ -177,10 +178,10 @@ REGIONS = {
 
 # --- Pydantic Request & Response Schemas ---
 class PredictionRequest(BaseModel):
-    sat_sst: float = Field(..., description="Sea Surface Temperature (°C)", ge=26.0, le=32.0, example=29.2)
-    sat_sla: float = Field(..., description="Sea Level Anomaly (m)", ge=-1.5, le=1.5, example=0.08)
-    sat_current_u: float = Field(0.0, description="Zonal Geostrophic Current (m/s)", ge=-3.0, le=3.0, example=0.12)
-    sat_current_v: float = Field(0.0, description="Meridional Geostrophic Current (m/s)", ge=-3.0, le=3.0, example=-0.05)
+    sat_sst: Optional[float] = Field(None, description="Sea Surface Temperature (°C)", ge=26.0, le=32.0, example=29.2)
+    sat_sla: Optional[float] = Field(None, description="Sea Level Anomaly (m)", ge=-1.5, le=1.5, example=0.08)
+    sat_current_u: Optional[float] = Field(None, description="Zonal Geostrophic Current (m/s)", ge=-3.0, le=3.0, example=0.12)
+    sat_current_v: Optional[float] = Field(None, description="Meridional Geostrophic Current (m/s)", ge=-3.0, le=3.0, example=-0.05)
     latitude: float = Field(..., description="Latitude (°N)", ge=0.0, le=25.0, example=15.0)
     longitude: float = Field(..., description="Longitude (°E)", ge=50.0, le=100.0, example=87.0)
     date: Optional[str] = Field(None, description="Observation Date YYYY-MM-DD", example="2025-07-15")
@@ -205,6 +206,7 @@ class PredictionResponse(BaseModel):
     latitude: float
     longitude: float
     basin: str
+    dataSource: Optional[str] = None
     kpis: Dict[str, Any]
     profile: List[ProfileDepthPoint]
     layers: List[LayerBreakdown]
@@ -300,16 +302,11 @@ def get_temperature(
                                   (DATASET_CACHE['date'].astype(str).str.startswith(date[:7]))]
             if not match.empty:
                 matched_profile = match.iloc[0]
-        
-        # Fallback to closest basin profile if no exact date match
-        if matched_profile is None:
-            basin_matches = DATASET_CACHE[DATASET_CACHE['split_group_basin'] == reg_info['basin']]
-            if not basin_matches.empty:
-                matched_profile = basin_matches.iloc[0]
 
-    # 2. Build profile from genuine data / model predictions
+    # 2. Build profile from genuine data or dynamic seasonal/live-satellite inference
     depth_points = []
     available_depths = [d for d in USABLE_DEPTHS if d <= clamped_max_depth]
+    data_source = "Argo In-Situ"
     
     if matched_profile is not None:
         obs_date = str(matched_profile['date'])[:10]
@@ -317,29 +314,32 @@ def get_temperature(
         lon = float(matched_profile['longitude'])
         
         for d in available_depths:
-            # Use real Phase 6 model prediction, fallback to actual
             pred_temp = float(matched_profile[f"pred_temp_p6_{d}m"])
+            obs_col = f"temp_{d}m"
+            obs_val = (
+                round(float(matched_profile[obs_col]), 2)
+                if obs_col in matched_profile and pd.notna(matched_profile[obs_col])
+                else None
+            )
             depth_points.append({
                 "depth": d,
                 "temperature": round(pred_temp, 2),
+                "observedTemperature": obs_val,
                 "label": f"{d}m"
             })
     else:
-        # Evaluate model dynamically for the region baseline
+        # Evaluate model dynamically using NOAA Live Satellite / Seasonal Climatology for the requested date
         obs_date = date or datetime.utcnow().strftime("%Y-%m-%d")
         lat = reg_info['lat']
         lon = reg_info['lon']
         req = PredictionRequest(
-            sat_sst=reg_info['baseSst'],
-            sat_sla=0.04,
-            sat_current_u=0.10,
-            sat_current_v=-0.05,
             latitude=lat,
             longitude=lon,
             date=obs_date,
             max_depth=clamped_max_depth
         )
         pred_res = execute_inference(req)
+        data_source = pred_res.dataSource or "Seasonal Climatology"
         depth_points = [
             {"depth": p.depth, "temperature": p.temperature, "label": p.label}
             for p in pred_res.profile if p.depth <= clamped_max_depth
@@ -375,6 +375,7 @@ def get_temperature(
         "lon": lon,
         "date": obs_date,
         "maxDepth": clamped_max_depth,
+        "dataSource": data_source,
         "kpis": {
             "surfaceTemp": round(surface_temp, 1),
             "mld": round(mld, 1),
@@ -547,15 +548,36 @@ def execute_inference(req: PredictionRequest) -> PredictionResponse:
     cos_doy = math.cos(2.0 * math.pi * doy / 365.25)
     sin_month = math.sin(2.0 * math.pi * month / 12.0)
     cos_month = math.cos(2.0 * math.pi * month / 12.0)
-    
-    speed = math.sqrt(req.sat_current_u**2 + req.sat_current_v**2)
+
+    # Resolve missing surface predictors via NOAA Live Satellite -> Seasonal Climatology fallback
+    if req.sat_sst is None or req.sat_sla is None or req.sat_current_u is None or req.sat_current_v is None:
+        resolved = resolve_surface_predictors(
+            DATASET_CACHE,
+            req.latitude,
+            req.longitude,
+            dt.strftime("%Y-%m-%d"),
+            use_live_satellite=True,
+        )
+        sat_sst = req.sat_sst if req.sat_sst is not None else float(resolved["sat_sst"])
+        sat_sla = req.sat_sla if req.sat_sla is not None else float(resolved["sat_sla"])
+        sat_u = req.sat_current_u if req.sat_current_u is not None else float(resolved["sat_current_u"])
+        sat_v = req.sat_current_v if req.sat_current_v is not None else float(resolved["sat_current_v"])
+        data_source = str(resolved["data_source"]) if req.sat_sst is None else "User Input / Model"
+    else:
+        sat_sst = req.sat_sst
+        sat_sla = req.sat_sla
+        sat_u = req.sat_current_u
+        sat_v = req.sat_current_v
+        data_source = "User Input / Model"
+
+    speed = math.sqrt(sat_u**2 + sat_v**2)
     
     # Feature vector in exact model schema order
     feat_dict = {
-        'sat_sst': req.sat_sst,
-        'sat_sla': req.sat_sla,
-        'sat_current_u': req.sat_current_u,
-        'sat_current_v': req.sat_current_v,
+        'sat_sst': sat_sst,
+        'sat_sla': sat_sla,
+        'sat_current_u': sat_u,
+        'sat_current_v': sat_v,
         'sat_current_speed': speed,
         'latitude': req.latitude,
         'longitude': req.longitude,
@@ -655,8 +677,8 @@ def execute_inference(req: PredictionRequest) -> PredictionResponse:
     }
     
     attributions = {
-        "surface_0_30m": f"Driven predominantly by SST ({req.sat_sst}°C).",
-        "thermocline_75_125m": f"Governed by Sea Level Anomaly ({req.sat_sla:+.3f}m), capturing vertical thermocline heave.",
+        "surface_0_30m": f"Driven predominantly by SST ({sat_sst}°C).",
+        "thermocline_75_125m": f"Governed by Sea Level Anomaly ({sat_sla:+.3f}m), capturing vertical thermocline heave.",
         "deep_300_1500m": f"Governed by geographic coordinates ({req.latitude}°N, {req.longitude}°E) capturing {basin_name} water mass climatology."
     }
     
@@ -666,6 +688,7 @@ def execute_inference(req: PredictionRequest) -> PredictionResponse:
         latitude=req.latitude,
         longitude=req.longitude,
         basin=basin_name,
+        dataSource=data_source,
         kpis=kpis,
         profile=profile_points,
         layers=layers,

@@ -32,6 +32,7 @@ export interface OceanApiResponse {
   lon: number;
   date: string;
   maxDepth: number;
+  dataSource?: string;
   kpis: {
     surfaceTemp: number;
     mld: number;
@@ -48,6 +49,7 @@ export interface OceanApiResponse {
   profile: {
     depth: number;
     temperature: number;
+    observedTemperature?: number | null;
     label: string;
   }[];
 }
@@ -110,6 +112,7 @@ export interface PredictionResponseData {
   latitude: number;
   longitude: number;
   basin: string;
+  dataSource?: string;
   kpis: {
     surfaceTemp: number;
     mld: number;

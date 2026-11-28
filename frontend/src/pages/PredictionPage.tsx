@@ -24,6 +24,7 @@ export const PredictionPage: React.FC = () => {
   // Preset profiles from genuine collocated dataset
   const [presetProfiles, setPresetProfiles] = useState<ArgoProfileItem[]>([]);
   const [selectedPresetId, setSelectedPresetId] = useState<string>('');
+  const [observedByDepth, setObservedByDepth] = useState<Record<number, number>>({});
 
   // Inference state
   const [isInferring, setIsInferring] = useState<boolean>(false);
@@ -157,10 +158,35 @@ export const PredictionPage: React.FC = () => {
     return () => clearTimeout(timer);
   }, [sst, sla, currentU, currentV, latitude, longitude, date, autoPredict]);
 
+  // Fetch actual in-situ Argo measurements when a preset is selected
+  useEffect(() => {
+    if (!selectedPresetId || selectedPresetId === 'custom') {
+      setObservedByDepth({});
+      return;
+    }
+    fetch(`${API_BASE_URL}/api/ocean/profiles/${selectedPresetId}`)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (data && Array.isArray(data.profile)) {
+          const map: Record<number, number> = {};
+          for (const pt of data.profile) {
+            if (pt.observed_temp !== null && pt.observed_temp !== undefined) {
+              map[pt.depth] = pt.observed_temp;
+            }
+          }
+          setObservedByDepth(map);
+        }
+      })
+      .catch(() => setObservedByDepth({}));
+  }, [selectedPresetId]);
+
+  const hasObservedOverlay = Object.keys(observedByDepth).length > 0;
+
   // Handle Preset Selection
   const handleSelectPreset = (profileId: string) => {
     setSelectedPresetId(profileId);
     if (!profileId || profileId === 'custom') {
+      setObservedByDepth({});
       setSst('29.2');
       setSla('0.05');
       setCurrentU('0.12');
@@ -449,6 +475,12 @@ export const PredictionPage: React.FC = () => {
                   <tr>
                     <th className="px-3.5 py-2 font-semibold">Depth</th>
                     <th className="px-3.5 py-2 font-semibold">Reconstructed Temp</th>
+                    {hasObservedOverlay && (
+                      <>
+                        <th className="px-3.5 py-2 font-semibold text-emerald-400">Observed Argo</th>
+                        <th className="px-3.5 py-2 font-semibold">Error (ΔT)</th>
+                      </>
+                    )}
                     <th className="px-3.5 py-2 font-semibold">Expected RMSE</th>
                     <th className="px-3.5 py-2 font-semibold">Expected R²</th>
                     <th className="px-3.5 py-2 font-semibold">Layer Classification</th>
@@ -474,12 +506,25 @@ export const PredictionPage: React.FC = () => {
                             ? 'text-cyan-400'
                             : 'text-blue-400';
 
+                    const obsTemp = observedByDepth[pt.depth];
+                    const errDiff = obsTemp !== undefined ? pt.temperature - obsTemp : null;
+
                     return (
                       <tr key={pt.depth} className="hover:bg-zinc-900/40 transition">
                         <td className="px-3.5 py-1.5 font-bold text-zinc-200">{pt.depth}m</td>
                         <td className={`px-3.5 py-1.5 font-bold ${tempColor}`}>
                           {pt.temperature.toFixed(2)} °C
                         </td>
+                        {hasObservedOverlay && (
+                          <>
+                            <td className="px-3.5 py-1.5 font-bold text-emerald-300">
+                              {obsTemp !== undefined ? `${obsTemp.toFixed(2)} °C` : '--'}
+                            </td>
+                            <td className="px-3.5 py-1.5 text-zinc-300">
+                              {errDiff !== null ? `${errDiff >= 0 ? '+' : ''}${errDiff.toFixed(2)} °C` : '--'}
+                            </td>
+                          </>
+                        )}
                         <td className="px-3.5 py-1.5 text-zinc-400">
                           ± {pt.expected_rmse?.toFixed(2) ?? '0.35'} °C
                         </td>

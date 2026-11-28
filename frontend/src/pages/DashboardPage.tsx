@@ -22,6 +22,7 @@ export const DashboardPage: React.FC = () => {
   const [date, setDate] = useState<string>(new Date().toISOString().split('T')[0]);
   const [depth, setDepth] = useState<number>(1500);
   const [visualizerMode, setVisualizerMode] = useState<'chart' | '3d'>('chart');
+  const [customCoord, setCustomCoord] = useState<{ lat: number; lon: number } | null>(null);
 
   const [oceanData, setOceanData] = useState<OceanApiResponse | null>(null);
   const [regions, setRegions] = useState<RegionInfo[]>([]);
@@ -87,10 +88,54 @@ export const DashboardPage: React.FC = () => {
       });
   }, []);
 
-  // Fetch real temperature profile whenever region, date, or depth changes
+  // Fetch real temperature profile whenever region, date, depth, or customCoord changes
   useEffect(() => {
     setLoading(true);
     setError(null);
+
+    if (customCoord) {
+      fetch(`${API_BASE_URL}/api/predict`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          latitude: customCoord.lat,
+          longitude: customCoord.lon,
+          date,
+          max_depth: depth,
+        }),
+      })
+        .then((res) => {
+          if (!res.ok) throw new Error(`Backend returned HTTP ${res.status}`);
+          return res.json();
+        })
+        .then((pred) => {
+          setOceanData({
+            region: `Coord (${customCoord.lat.toFixed(2)}°N, ${customCoord.lon.toFixed(2)}°E)`,
+            regionId: pred.basin,
+            coordinates: `${customCoord.lat.toFixed(2)}°N, ${customCoord.lon.toFixed(2)}°E`,
+            lat: customCoord.lat,
+            lon: customCoord.lon,
+            date: pred.date,
+            maxDepth: depth,
+            dataSource: pred.dataSource,
+            kpis: {
+              surfaceTemp: pred.kpis.surfaceTemp,
+              mld: pred.kpis.mld,
+              thermoclineDepth: pred.kpis.thermoclineDepth,
+              targetDepthTemp: pred.kpis.targetDepthTemp,
+              activeFloats: 1,
+            },
+            profile: pred.profile,
+            layers: pred.layers,
+          });
+          setLoading(false);
+        })
+        .catch((err) => {
+          setError(err.message || 'Unable to load ocean temperature data');
+          setLoading(false);
+        });
+      return;
+    }
 
     const url = `${API_BASE_URL}/api/ocean/temperature?region=${encodeURIComponent(
       selectedRegion
@@ -109,7 +154,7 @@ export const DashboardPage: React.FC = () => {
         setError(err.message || 'Unable to load ocean temperature data');
         setLoading(false);
       });
-  }, [selectedRegion, date, depth]);
+  }, [selectedRegion, date, depth, customCoord]);
 
   const kpis = oceanData?.kpis;
 
@@ -126,7 +171,10 @@ export const DashboardPage: React.FC = () => {
               <span className="text-[9px] text-zinc-400 uppercase tracking-wider">Region</span>
               <select
                 value={selectedRegion}
-                onChange={(e) => setSelectedRegion(e.target.value)}
+                onChange={(e) => {
+                  setCustomCoord(null);
+                  setSelectedRegion(e.target.value);
+                }}
                 className="bg-transparent font-medium text-zinc-100 outline-none cursor-pointer"
               >
                 {regions.map((reg) => (
@@ -273,12 +321,22 @@ export const DashboardPage: React.FC = () => {
         <div className="min-h-[640px] h-full flex flex-col">
           <OceanMap
             selectedRegionId={selectedRegion}
-            onSelectRegion={setSelectedRegion}
+            onSelectRegion={(regId) => {
+              setCustomCoord(null);
+              setSelectedRegion(regId);
+            }}
             regions={regions}
             currentTemp={kpis?.surfaceTemp}
             date={date}
             targetDepth={depth}
-            onSelectCustomProfile={(data) => setOceanData(data)}
+            onSelectCustomProfile={(data) => {
+              if (data.region.startsWith('Coord (')) {
+                setCustomCoord({ lat: data.lat, lon: data.lon });
+              } else {
+                setCustomCoord(null);
+              }
+              setOceanData(data);
+            }}
           />
         </div>
 
