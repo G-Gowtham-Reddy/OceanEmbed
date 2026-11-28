@@ -20,7 +20,7 @@ import { API_BASE_URL } from '../config/api';
 export const DashboardPage: React.FC = () => {
   const [selectedRegion, setSelectedRegion] = useState<string>('equatorial-indian');
   const [date, setDate] = useState<string>(new Date().toISOString().split('T')[0]);
-  const [depth, setDepth] = useState<number>(1000);
+  const [depth, setDepth] = useState<number>(1500);
   const [visualizerMode, setVisualizerMode] = useState<'chart' | '3d'>('chart');
 
   const [oceanData, setOceanData] = useState<OceanApiResponse | null>(null);

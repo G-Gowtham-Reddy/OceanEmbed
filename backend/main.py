@@ -184,6 +184,7 @@ class PredictionRequest(BaseModel):
     latitude: float = Field(..., description="Latitude (°N)", ge=0.0, le=25.0, example=15.0)
     longitude: float = Field(..., description="Longitude (°E)", ge=50.0, le=100.0, example=87.0)
     date: Optional[str] = Field(None, description="Observation Date YYYY-MM-DD", example="2025-07-15")
+    max_depth: Optional[int] = Field(1500, description="Maximum reconstruction depth (m)", ge=100, le=1500)
 
 class ProfileDepthPoint(BaseModel):
     depth: int
@@ -335,7 +336,8 @@ def get_temperature(
             sat_current_v=-0.05,
             latitude=lat,
             longitude=lon,
-            date=obs_date
+            date=obs_date,
+            max_depth=clamped_max_depth
         )
         pred_res = execute_inference(req)
         depth_points = [
@@ -576,7 +578,10 @@ def execute_inference(req: PredictionRequest) -> PredictionResponse:
                 'r2': float(m_row['P6_OOF_R2'])
             }
             
+    clamped_max_depth = max(100, min(1500, req.max_depth or 1500))
     for d in USABLE_DEPTHS:
+        if d > clamped_max_depth:
+            continue
         model_info = MODELS_CACHE.get(d)
         if not model_info:
             continue
@@ -628,13 +633,13 @@ def execute_inference(req: PredictionRequest) -> PredictionResponse:
         ),
         LayerBreakdown(
             name="Thermocline Transition Zone",
-            depthRange=f"{int(mld)} – {thermocline_z + 80} m",
+            depthRange=f"{int(mld)} – {min(clamped_max_depth, thermocline_z + 80)} m",
             tempRange=f"{round(surface_temp - 0.5, 1)}°C – 14.5°C",
             description="Zone of steep vertical gradient governed by Sea Level Anomaly (SLA)."
         ),
         LayerBreakdown(
             name="Deep Ocean Water",
-            depthRange=f"{thermocline_z + 80} – 1500 m",
+            depthRange=f"{min(clamped_max_depth, thermocline_z + 80)} – {clamped_max_depth} m",
             tempRange=f"14.5°C – {round(target_depth_temp, 1)}°C",
             description="Governed by basin-scale climatology and intermediate water masses."
         )

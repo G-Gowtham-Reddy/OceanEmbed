@@ -229,6 +229,7 @@ export const OceanMap: React.FC<OceanMapProps> = ({
           sat_current_u: Number((Math.cos(lon * 0.1) * 0.15).toFixed(3)),
           sat_current_v: Number((Math.sin(lat * 0.1) * 0.12).toFixed(3)),
           date: date,
+          max_depth: targetDepth,
         }),
       });
 
@@ -285,6 +286,18 @@ export const OceanMap: React.FC<OceanMapProps> = ({
       if (res.ok) {
         const fullProfile = await res.json();
         if (onSelectCustomProfile) {
+          const mappedProfile = fullProfile.profile
+            .filter((p: any) => p.depth <= targetDepth)
+            .map((p: any) => ({
+              depth: p.depth,
+              temperature: p.observed_temp !== null ? p.observed_temp : p.predicted_temp,
+              label: `${p.depth}m`,
+            }));
+          const deepTemp =
+            mappedProfile.length > 0
+              ? mappedProfile[mappedProfile.length - 1].temperature
+              : flt.deep_temp_500m || 9.8;
+
           onSelectCustomProfile({
             region: `Argo Float #${flt.float_wmo} (Cycle ${flt.cycle_number})`,
             regionId: flt.basin.toLowerCase().replace('_', '-'),
@@ -297,14 +310,10 @@ export const OceanMap: React.FC<OceanMapProps> = ({
               surfaceTemp: flt.surface_temp || flt.sat_sst,
               mld: 40.0,
               thermoclineDepth: 100,
-              targetDepthTemp: flt.deep_temp_500m || 9.8,
+              targetDepthTemp: Number(deepTemp.toFixed(1)),
               activeFloats: 1,
             },
-            profile: fullProfile.profile.map((p: any) => ({
-              depth: p.depth,
-              temperature: p.observed_temp !== null ? p.observed_temp : p.predicted_temp,
-              label: `${p.depth}m`,
-            })),
+            profile: mappedProfile,
             layers: fullProfile.layers || [],
           });
         }
@@ -657,7 +666,7 @@ export const OceanMap: React.FC<OceanMapProps> = ({
                           </span>
                         </div>
                         <div>
-                          <span className="text-[9px] text-zinc-400 uppercase block">Deep (1000m)</span>
+                          <span className="text-[9px] text-zinc-400 uppercase block">Deep ({targetDepth}m)</span>
                           <span className="text-cyan-200">
                             {clickedLocation.prediction.kpis.targetDepthTemp.toFixed(2)}°C
                           </span>
